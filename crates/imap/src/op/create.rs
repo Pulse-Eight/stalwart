@@ -10,7 +10,10 @@ use crate::{
 };
 use common::{network::SessionStream, storage::index::ObjectIndexBuilder};
 use compact_str::format_compact;
-use email::{cache::MessageCacheFetch, mailbox::role::RoleChange};
+use email::{
+    cache::{MessageCacheFetch, mailbox::MailboxCacheAccess},
+    mailbox::role::RoleChange,
+};
 use imap_proto::{
     Command, ResponseCode, StatusResponse,
     protocol::{create::Arguments, list::Attribute},
@@ -116,13 +119,11 @@ impl<T: SessionStream> SessionData<T> {
             .account(params.account_id)
             .await
             .imap_ctx(&arguments.tag, trc::location!())?;
-        let mailbox_count = caches
+        let cache = caches
             .fetch(&self.server, params.account_id)
             .await
-            .imap_ctx(&arguments.tag, trc::location!())?
-            .mailboxes
-            .items
-            .len();
+            .imap_ctx(&arguments.tag, trc::location!())?;
+        let mailbox_count = cache.mailboxes.items.len();
         if mailbox_count + params.path.len()
             > self
                 .server
@@ -141,6 +142,13 @@ impl<T: SessionStream> SessionData<T> {
 
         // Build batch
         let parent_id = params.parent_mailbox_id.map(|id| id + 1).unwrap_or(0);
+
+        // A new folder is shared with the same people as the folder it is created in
+        let parent_acls = params
+            .parent_mailbox_id
+            .and_then(|id| cache.mailbox_by_id(&id))
+            .map(|parent| parent.acls.to_vec())
+            .unwrap_or_default();
         let mut batch = BatchBuilder::new();
         let slots = batch.reserve_document_ids(
             params.account_id,
@@ -150,7 +158,7 @@ impl<T: SessionStream> SessionData<T> {
         let mut parent_slot = None;
 
         for ((pos, &path_item), slot) in params.path.iter().enumerate().zip(slots.iter()) {
-            let mut mailbox = email::mailbox::Mailbox::new(path_item);
+            let mut mailbox = email::mailbox::Mailbox::new(path_item).with_acls(&parent_acls);
             if parent_slot.is_none() {
                 mailbox.parent_id = parent_id;
             }

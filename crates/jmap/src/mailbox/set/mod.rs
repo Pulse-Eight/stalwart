@@ -108,6 +108,7 @@ impl MailboxSet for Server {
             will_destroy: &will_destroy,
             created_slots: AHashMap::new(),
             created_levels: AHashMap::new(),
+            created_acls: AHashMap::new(),
             moved: AHashMap::new(),
             claimed_names: AHashMap::new(),
             claimed_roles: Vec::new(),

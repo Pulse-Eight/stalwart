@@ -110,6 +110,7 @@ impl MailboxFnc for Server {
         cache: Arc<MessageStoreCache>,
     ) -> trc::Result<Option<u32>> {
         let mut next_parent_id = 0;
+        let mut parent_acls: &[AclGrant] = &[];
         let mut create_paths = Vec::with_capacity(2);
 
         let mut found_path = String::with_capacity(path.len());
@@ -122,6 +123,7 @@ impl MailboxFnc for Server {
 
             if let Some(item) = cache.mailbox_by_lowercase_path(&found_path) {
                 next_parent_id = item.document_id + 1;
+                parent_acls = item.acls.as_slice();
             } else {
                 create_paths.push(name.to_string());
                 create_paths.extend(path.map(|v| v.to_string()));
@@ -154,7 +156,7 @@ impl MailboxFnc for Server {
             let mut parent_slot = None;
 
             for (name, slot) in create_paths.into_iter().zip(slots.iter()) {
-                let mut mailbox = Mailbox::new(name);
+                let mut mailbox = Mailbox::new(name).with_acls(parent_acls);
                 if parent_slot.is_none() {
                     mailbox.parent_id = next_parent_id;
                 }

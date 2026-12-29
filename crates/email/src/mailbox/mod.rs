@@ -78,6 +78,11 @@ impl Mailbox {
         self
     }
 
+    pub fn with_acls(mut self, acls: &[AclGrant]) -> Self {
+        self.acls = acls.to_vec();
+        self
+    }
+
     pub fn with_sort_order(mut self, sort_order: u32) -> Self {
         self.sort_order = Some(sort_order);
         self

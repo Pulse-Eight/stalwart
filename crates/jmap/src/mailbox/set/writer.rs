@@ -21,7 +21,7 @@ use common::{
     storage::{index::ObjectIndexBuilder, metadata::ContainerCleanup, parent_ref::ParentRef},
 };
 use email::{
-    cache::email::MailboxCounters,
+    cache::{email::MailboxCounters, mailbox::MailboxCacheAccess},
     mailbox::{
         Mailbox,
         destroy::{MailboxDestroy, MailboxDestroyError},
@@ -45,7 +45,11 @@ use store::{
 };
 use trc::AddContext;
 use types::{
-    acl::Acl, collection::Collection, field::MailboxField, id::Id, special_use::SpecialUse,
+    acl::{Acl, AclGrant},
+    collection::Collection,
+    field::MailboxField,
+    id::Id,
+    special_use::SpecialUse,
 };
 
 type MailboxFailure = SetFailure<MailboxProperty>;
@@ -61,6 +65,7 @@ pub(super) struct MailboxWriter<'x> {
     pub will_destroy: &'x [Id],
     pub created_slots: AHashMap<String, Slot>,
     pub created_levels: AHashMap<Slot, usize>,
+    pub created_acls: AHashMap<Slot, Vec<AclGrant>>,
     pub moved: AHashMap<u32, Option<u32>>,
     pub claimed_names: AHashMap<NameClaim, Option<u32>>,
     pub claimed_roles: Vec<SpecialUse>,
@@ -118,12 +123,15 @@ impl MailboxWriter<'_> {
                     mut mailbox,
                     parent,
                     adjusted_name,
-                    ..
+                    has_acl_changes,
                 },
             new_level,
             new_role,
             name_claim,
         } = self.prepare(object, None, response).await?;
+        if !has_acl_changes {
+            mailbox.acls = self.parent_acls(parent);
+        }
         let my_rights = if self.is_shared {
             JmapRights::rights::<mailbox::Mailbox>(
                 mailbox.acls.as_slice().effective_acl(self.access_token),
@@ -147,6 +155,7 @@ impl MailboxWriter<'_> {
             .write_into(prepared, slot, &mut mailbox, &mut self.batch)
             .caused_by(trc::location!())?;
         self.assert_parent(parent);
+        self.created_acls.insert(slot, mailbox.acls.clone());
         self.batch
             .create_document(slot)
             .custom(
@@ -344,6 +353,19 @@ impl MailboxWriter<'_> {
             new_role,
             name_claim,
         })
+    }
+
+    // A new folder is shared with the same people as the folder it is created in,
+    // unless the client says who to share it with
+    fn parent_acls(&self, parent: ParentRef) -> Vec<AclGrant> {
+        if let Some(slot) = parent.slot() {
+            return self.created_acls.get(&slot).cloned().unwrap_or_default();
+        }
+        parent
+            .document_id()
+            .and_then(|parent_id| self.cache.mailbox_by_id(&parent_id))
+            .map(|parent| parent.acls.to_vec())
+            .unwrap_or_default()
     }
 
     fn assert_parent(&mut self, parent: ParentRef) {
